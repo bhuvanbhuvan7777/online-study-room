@@ -95,7 +95,7 @@ function normalizePomodoroState(pomodoroState) {
   }
 
   return {
-    isRunning: false,
+    isRunning: Boolean(pomodoroState.isRunning),
     timeLeft: Number.isFinite(pomodoroState.timeLeft)
       ? pomodoroState.timeLeft
       : fallback.timeLeft,

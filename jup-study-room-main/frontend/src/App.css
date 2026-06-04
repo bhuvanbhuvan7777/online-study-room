@@ -784,7 +784,10 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scaleX(-1); /* Mirror local/remote cameras */
+}
+
+.video-cell.local-video:not(.sharing-screen) video {
+  transform: scaleX(-1); /* Mirror local camera only */
 }
 
 .video-name {
@@ -838,4 +841,130 @@ body {
 
 .media-btn.disconnect-btn {
   margin-left: 12px;
+}
+
+.screen-share-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 20px;
+  border: 1px solid var(--bdr-color);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.screen-share-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.screen-share-btn.active {
+  background: var(--sys-blue);
+  color: white;
+  border-color: var(--sys-blue);
+}
+
+/* Video Placeholder when stream is connecting */
+.video-placeholder {
+  width: 100%;
+  height: 100%;
+  background: #1c1c1e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-sec);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Draggable Screen Share Floating Windows */
+.screen-share-window {
+  background: rgba(30, 30, 45, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 0.25s cubic-bezier(0.25, 0.8, 0.25, 1), height 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.screen-share-window.fullscreen {
+  border-radius: 0;
+  border: none;
+}
+
+.screen-share-header {
+  height: 48px;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 16px;
+  cursor: move;
+  user-select: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.screen-share-title {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.screen-share-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.screen-share-header-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e5e5ea;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.screen-share-header-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.screen-share-header-btn.close-btn {
+  background: rgba(255, 59, 48, 0.2);
+  color: #ff453a;
+}
+
+.screen-share-header-btn.close-btn:hover {
+  background: rgba(255, 59, 48, 0.4);
+  color: #ffffff;
+}
+
+.screen-share-video-wrap {
+  flex: 1;
+  background: #000000;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screen-share-video-wrap video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }

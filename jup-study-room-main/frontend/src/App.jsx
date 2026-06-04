@@ -13,6 +13,12 @@ import {
   VideoOff,
   Trash2,
   Copy,
+  Monitor,
+  Maximize2,
+  Minimize2,
+  X,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import Peer from "simple-peer";
 import "./App.css";
@@ -25,24 +31,24 @@ const WS_URL = (
 ).replace(/\/$/, "");
 
 // Helper component for rendering peer video streams
-const VideoElement = ({ peer, uniqueId, name }) => {
+const VideoElement = ({ stream, name }) => {
   const ref = useRef();
   useEffect(() => {
-    const handleStream = (stream) => {
-      if (ref.current) {
-        ref.current.srcObject = stream;
-      }
-    };
-    peer.on("stream", handleStream);
-    return () => {
-      peer.off("stream", handleStream);
-    };
-  }, [peer]);
+    if (ref.current && stream) {
+      ref.current.srcObject = stream;
+    }
+  }, [stream]);
 
   return (
     <div className="video-cell">
-      <video playsInline autoPlay ref={ref} />
-      <span className="video-name">{name || "Participant"}</span>
+      {stream ? (
+        <video playsInline autoPlay ref={ref} />
+      ) : (
+        <div className="video-placeholder">
+          <span>Connecting...</span>
+        </div>
+      )}
+      <span className="video-name">{name || "Student"}</span>
     </div>
   );
 };
@@ -86,8 +92,11 @@ function App() {
   // WebRTC States
   const [peers, setPeers] = useState([]);
   const [localStream, setLocalStream] = useState(null);
+  const [localScreenStream, setLocalScreenStream] = useState(null);
+  const localScreenStreamRef = useRef(null);
   const [micEnabled, setMicEnabled] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
   const peersRef = useRef([]);
   const userVideoRef = useRef(null);
 
@@ -100,59 +109,141 @@ function App() {
   }, [localStream]);
 
   useEffect(() => {
+    localScreenStreamRef.current = localScreenStream;
+  }, [localScreenStream]);
+
+  useEffect(() => {
     roomMembersRef.current = roomMembers;
   }, [roomMembers]);
+
+  useEffect(() => {
+    if (userVideoRef.current && localStream) {
+      userVideoRef.current.srcObject = localStream;
+    }
+  }, [localStream, selectedRoom, isRoomReady]);
+
+  const registerPeerEvents = (peerObj) => {
+    const { peer, peerID } = peerObj;
+    
+    peer.on("stream", (stream) => {
+      setPeers((prevPeers) => {
+        return prevPeers.map((p) => {
+          if (p.peerID === peerID) {
+            if (!p.stream) {
+              return { ...p, stream };
+            } else if (p.stream.id !== stream.id) {
+              // Set up track ended listeners for screen stream
+              const screenTrack = stream.getVideoTracks()[0];
+              if (screenTrack) {
+                const handleEnded = () => {
+                  setPeers((currentPeers) =>
+                    currentPeers.map((currP) =>
+                      currP.peerID === peerID ? { ...currP, screenStream: null } : currP
+                    )
+                  );
+                };
+                screenTrack.addEventListener("ended", handleEnded);
+                screenTrack.addEventListener("mute", handleEnded);
+              }
+              return { ...p, screenStream: stream };
+            }
+          }
+          return p;
+        });
+      });
+    });
+  };
+
+  // Get or request a specific media track (audio or video)
+  const getMediaTrack = async (kind) => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      alert("Media devices are not supported in this browser context (HTTPS or localhost is required).");
+      return null;
+    }
+
+    let stream = localStreamRef.current;
+    
+    // Check if we already have a track of this kind
+    let track = stream ? (kind === "audio" ? stream.getAudioTracks()[0] : stream.getVideoTracks()[0]) : null;
+    if (track) {
+      return track;
+    }
+
+    // Request the device
+    try {
+      const constraints = { [kind]: true };
+      const tempStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const newTrack = kind === "audio" ? tempStream.getAudioTracks()[0] : tempStream.getVideoTracks()[0];
+      
+      if (newTrack) {
+        if (!stream) {
+          stream = new MediaStream();
+        }
+        
+        stream.addTrack(newTrack);
+        
+        // Create a new MediaStream container containing all current tracks to trigger React updates
+        const updatedStream = new MediaStream(stream.getTracks());
+        setLocalStream(updatedStream);
+        localStreamRef.current = updatedStream;
+        
+        if (userVideoRef.current) {
+          userVideoRef.current.srcObject = updatedStream;
+        }
+        
+        // Add track to all active peers
+        peersRef.current.forEach(({ peer }) => {
+          try {
+            peer.addTrack(newTrack, updatedStream);
+          } catch (error) {
+            console.warn("Failed to add track to peer:", error);
+          }
+        });
+        
+        return newTrack;
+      }
+    } catch (err) {
+      console.warn(`Failed to acquire ${kind} track:`, err);
+      alert(`Could not access your ${kind === "audio" ? "microphone" : "camera"}. Please verify permissions and device connections.`);
+    }
+    return null;
+  };
 
   const ensureLocalStream = async (autoEnable = false) => {
     if (localStreamRef.current) {
       return localStreamRef.current;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
+    // Try to get audio and video tracks
+    const audioTrack = await getMediaTrack("audio");
+    const videoTrack = await getMediaTrack("video");
 
-      // Enable or disable tracks based on autoEnable flag
-      stream.getAudioTracks().forEach((track) => {
-        track.enabled = autoEnable;
-      });
-      stream.getVideoTracks().forEach((track) => {
-        track.enabled = autoEnable;
-      });
-
-      setLocalStream(stream);
-      localStreamRef.current = stream;
-
-      if (autoEnable) {
+    if (autoEnable) {
+      if (audioTrack) {
+        audioTrack.enabled = true;
         setMicEnabled(true);
+      }
+      if (videoTrack) {
+        videoTrack.enabled = true;
         setCameraEnabled(true);
       }
-
-      if (userVideoRef.current) {
-        userVideoRef.current.srcObject = stream;
+    } else {
+      if (audioTrack) {
+        audioTrack.enabled = false;
+        setMicEnabled(false);
       }
-
-      peersRef.current.forEach(({ peer }) => {
-        try {
-          peer.addStream(stream);
-        } catch (error) {
-          // Ignore duplicate add attempts for peers that already have this stream.
-        }
-      });
-
-      return stream;
-    } catch (err) {
-      console.error("Failed to get local stream", err);
-      return null;
+      if (videoTrack) {
+        videoTrack.enabled = false;
+        setCameraEnabled(false);
+      }
     }
+
+    return localStreamRef.current;
   };
 
   // Keep media off when joining; user can opt in via controls.
   const initWebRTC = () => {
-    setMicEnabled(false);
-    setCameraEnabled(false);
+    // Rely on ensureLocalStream to set initial state
   };
 
   const sendJoinRoom = (roomId) => {
@@ -167,31 +258,69 @@ function App() {
 
   // Toggle Media
   const toggleMic = async () => {
-    // If mic is off, enable it; if on, disable it
     const shouldEnable = !micEnabled;
-    
-    // When enabling, always try to get stream with auto-enable
-    const stream = localStreamRef.current || (await ensureLocalStream(shouldEnable));
-    if (!stream) return;
-
-    const track = stream.getAudioTracks()[0];
+    const track = await getMediaTrack("audio");
     if (track) {
       track.enabled = shouldEnable;
       setMicEnabled(shouldEnable);
     }
   };
   const toggleCamera = async () => {
-    // If camera is off, enable it; if on, disable it
     const shouldEnable = !cameraEnabled;
-    
-    // When enabling, always try to get stream with auto-enable
-    const stream = localStreamRef.current || (await ensureLocalStream(shouldEnable));
-    if (!stream) return;
-
-    const track = stream.getVideoTracks()[0];
+    const track = await getMediaTrack("video");
     if (track) {
       track.enabled = shouldEnable;
       setCameraEnabled(shouldEnable);
+    }
+  };
+
+  const startScreenShare = async () => {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        alert("Screen sharing is not supported in this browser context (HTTPS or localhost is required).");
+        return;
+      }
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      
+      screenTrack.onended = () => {
+        stopScreenShare();
+      };
+      
+      setLocalScreenStream(screenStream);
+      
+      // Add screen share stream to all current peers
+      peersRef.current.forEach(({ peer }) => {
+        try {
+          peer.addStream(screenStream);
+        } catch (err) {
+          console.warn("Failed to add stream to peer:", err);
+        }
+      });
+      
+      setScreenSharing(true);
+    } catch (err) {
+      console.error("Failed to start screen share:", err);
+    }
+  };
+
+  const stopScreenShare = async () => {
+    try {
+      const screenStream = localScreenStreamRef.current;
+      if (screenStream) {
+        peersRef.current.forEach(({ peer }) => {
+          try {
+            peer.removeStream(screenStream);
+          } catch (err) {
+            console.warn("Failed to remove stream from peer:", err);
+          }
+        });
+        screenStream.getTracks().forEach((track) => track.stop());
+      }
+      setLocalScreenStream(null);
+      setScreenSharing(false);
+    } catch (err) {
+      console.error("Failed to stop screen share:", err);
     }
   };
 
@@ -201,6 +330,15 @@ function App() {
       trickle: false,
       ...(stream ? { stream } : {}),
     });
+
+    if (localScreenStreamRef.current) {
+      try {
+        peer.addStream(localScreenStreamRef.current);
+      } catch (err) {
+        console.warn("Failed to add screen stream to new peer:", err);
+      }
+    }
+
     peer.on("signal", (signal) => {
       if (ws.current?.readyState === WebSocket.OPEN) {
         ws.current.send(
@@ -221,6 +359,15 @@ function App() {
       trickle: false,
       ...(stream ? { stream } : {}),
     });
+
+    if (localScreenStreamRef.current) {
+      try {
+        peer.addStream(localScreenStreamRef.current);
+      } catch (err) {
+        console.warn("Failed to add screen stream to new peer:", err);
+      }
+    }
+
     peer.on("signal", (signal) => {
       if (ws.current?.readyState === WebSocket.OPEN) {
         ws.current.send(
@@ -351,6 +498,7 @@ function App() {
               localStreamRef.current,
             );
             const peerObj = { peerID: m.id, peer, username: m.username };
+            registerPeerEvents(peerObj);
             peersRef.current.push(peerObj);
             initialPeers.push(peerObj);
           });
@@ -369,7 +517,7 @@ function App() {
             // We received an offer from a new caller
             const newUsername =
               roomMembersRef.current.find((m) => m.id === message.callerId)
-                ?.username || "Participant";
+                ?.username || "Student";
             const peer = addPeer(
               message.signal,
               message.callerId,
@@ -380,6 +528,7 @@ function App() {
               peer,
               username: newUsername,
             };
+            registerPeerEvents(peerObj);
             peersRef.current.push(peerObj);
             setPeers([...peersRef.current]);
           }
@@ -537,6 +686,13 @@ function App() {
       localStream.getTracks().forEach((track) => track.stop());
     }
     setLocalStream(null);
+
+    // Stop local screen sharing if active
+    if (localScreenStream) {
+      localScreenStream.getTracks().forEach((track) => track.stop());
+    }
+    setLocalScreenStream(null);
+
     peersRef.current.forEach((p) => p.peer.destroy());
     setPeers([]);
     peersRef.current = [];
@@ -676,7 +832,7 @@ function App() {
                 <div className="space-info">
                   <h3>{room.name}</h3>
                   <p>
-                    {room.members} / {room.maxMembers} participants
+                    {room.members} / {room.maxMembers} students
                   </p>
                   <span className="space-code">Code: {room.inviteCode}</span>
                 </div>
@@ -748,6 +904,13 @@ function App() {
               <span className="invite-copy-feedback">{inviteCopyFeedback}</span>
             )}
           </div>
+          <button
+            className={`screen-share-btn ${screenSharing ? "active" : ""}`}
+            onClick={screenSharing ? stopScreenShare : startScreenShare}
+            title={screenSharing ? "Stop Screen Share" : "Share Screen"}
+          >
+            <Monitor size={16} /> <span>{screenSharing ? "Stop Sharing" : "Share Screen"}</span>
+          </button>
           {activeRoomData.createdBy === user.id && (
             <button
               className="luxe-btn-danger small"
@@ -777,11 +940,10 @@ function App() {
                 <span className="video-name">You ({user?.username})</span>
               </div>
 
-              {peers.map((peerObj, index) => (
+              {peers.map((peerObj) => (
                 <VideoElement
                   key={peerObj.peerID}
-                  peer={peerObj.peer}
-                  uniqueId={peerObj.peerID}
+                  stream={peerObj.stream}
                   name={peerObj.username}
                 />
               ))}
@@ -789,14 +951,16 @@ function App() {
 
             <div className="media-controls">
               <button
+                type="button"
                 className={`media-btn ${!micEnabled ? "danger" : ""}`}
-                onClick={toggleMic}
+                onClick={(e) => { e.preventDefault(); toggleMic(); }}
               >
                 {micEnabled ? <Mic size={20} /> : <MicOff size={20} />}
               </button>
               <button
+                type="button"
                 className={`media-btn ${!cameraEnabled ? "danger" : ""}`}
-                onClick={toggleCamera}
+                onClick={(e) => { e.preventDefault(); toggleCamera(); }}
               >
                 {cameraEnabled ? (
                   <VideoIcon size={20} />
@@ -815,7 +979,7 @@ function App() {
           </div>
 
           <div className="luxe-card timer-card">
-            <h3 className="card-lbl">Pomodoro Timer</h3>
+            <h3 className="card-lbl">Timer</h3>
             <div
               className={`timer-huge ${pomodoroState.isRunning ? "running" : ""}`}
             >
@@ -921,10 +1085,17 @@ function App() {
                 }
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSendMessage(e);
+                  }
+                }}
                 disabled={focusMode || !isRoomReady}
               />
               <button
-                type="submit"
+                type="button"
+                onClick={handleSendMessage}
                 disabled={focusMode || !newMessage.trim() || !isRoomReady}
               >
                 <Send size={18} />
@@ -933,9 +1104,163 @@ function App() {
           </div>
         </div>
       </main>
+
+      {/* Draggable Screen Share Windows */}
+      {localScreenStream && (
+        <ScreenShareWindow
+          stream={localScreenStream}
+          name="You"
+          isLocal={true}
+          onStop={stopScreenShare}
+        />
+      )}
+      {peers
+        .filter((p) => p.screenStream)
+        .map((p) => (
+          <ScreenShareWindow
+            key={`screen-${p.peerID}`}
+            stream={p.screenStream}
+            name={p.username}
+            isLocal={false}
+          />
+        ))}
     </div>
   );
 }
+
+const ScreenShareWindow = ({ stream, name, isLocal, onStop }) => {
+  const [position, setPosition] = useState({ x: 100, y: 100 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const videoRef = useRef();
+  const windowRef = useRef();
+
+  useEffect(() => {
+    if (videoRef.current && stream) {
+      videoRef.current.srcObject = stream;
+    }
+  }, [stream]);
+
+  const handleMouseDown = (e) => {
+    if (e.target.closest(".screen-share-header-btn")) return;
+    
+    setIsDragging(true);
+    setDragStart({
+      x: e.clientX - position.x,
+      y: e.clientY - position.y,
+    });
+  };
+
+  useEffect(() => {
+    const handleMouseMove = (e) => {
+      if (!isDragging) return;
+      
+      let newX = e.clientX - dragStart.x;
+      let newY = e.clientY - dragStart.y;
+      
+      const headerHeight = 48;
+      const minVisibleWidth = 80;
+      const maxX = window.innerWidth - minVisibleWidth;
+      const maxY = window.innerHeight - headerHeight;
+      
+      newX = Math.max(-150, Math.min(newX, maxX));
+      newY = Math.max(0, Math.min(newY, maxY));
+      
+      setPosition({ x: newX, y: newY });
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+    };
+
+    if (isDragging) {
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isDragging, dragStart]);
+
+  const toggleFullscreen = () => {
+    setIsFullscreen(!isFullscreen);
+    if (isMinimized) setIsMinimized(false);
+  };
+
+  const toggleMinimize = () => {
+    setIsMinimized(!isMinimized);
+    if (isFullscreen) setIsFullscreen(false);
+  };
+
+  const windowStyle = isFullscreen
+    ? {
+        position: "fixed",
+        top: 0,
+        left: 0,
+        width: "100vw",
+        height: "100vh",
+        zIndex: 1000,
+      }
+    : {
+        position: "fixed",
+        left: `${position.x}px`,
+        top: `${position.y}px`,
+        width: isMinimized ? "280px" : "640px",
+        height: isMinimized ? "auto" : "400px",
+        zIndex: 900,
+      };
+
+  return (
+    <div
+      ref={windowRef}
+      style={windowStyle}
+      className={`screen-share-window ${isFullscreen ? "fullscreen" : ""} ${isMinimized ? "minimized" : ""}`}
+    >
+      <div
+        className="screen-share-header"
+        onMouseDown={isFullscreen ? null : handleMouseDown}
+      >
+        <span className="screen-share-title">
+          {isLocal ? "Your Screen Share" : `${name}'s Screen`}
+        </span>
+        <div className="screen-share-controls">
+          <button
+            onClick={toggleMinimize}
+            className="screen-share-header-btn"
+            title={isMinimized ? "Maximize" : "Minimize"}
+          >
+            {isMinimized ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          <button
+            onClick={toggleFullscreen}
+            className="screen-share-header-btn"
+            title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+          {isLocal && (
+            <button
+              onClick={onStop}
+              className="screen-share-header-btn close-btn"
+              title="Stop Sharing"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+      {!isMinimized && (
+        <div className="screen-share-video-wrap">
+          <video ref={videoRef} autoPlay playsInline />
+        </div>
+      )}
+    </div>
+  );
+};
 
 function AuthPage({ onAuth }) {
   const [email, setEmail] = useState("");
